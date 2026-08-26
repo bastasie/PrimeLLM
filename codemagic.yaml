@@ -6,21 +6,39 @@ workflows:
     scripts:
       - name: Set Android SDK location
         script: |
+          set -e
           echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/LAMM_Android/local.properties"
+
       - name: Fetch exact LAMM model asset
         script: |
-          set -e
+          set -euo pipefail
           mkdir -p "$CM_BUILD_DIR/LAMM_Android/app/src/main/assets"
-          curl -L --fail --retry 5 --retry-delay 2 \
-            "https://huggingface.co/spaces/bastasie/LAMM/resolve/main/LAMM_Trained_Model_Weights.json?download=true" \
-            -o "$CM_BUILD_DIR/LAMM_Android/app/src/main/assets/model.json"
+          python3 -m pip install --quiet --upgrade huggingface_hub
+          python3 - <<'PY'
+          from huggingface_hub import hf_hub_download
+          from pathlib import Path
+          import shutil
+          src = hf_hub_download(
+              repo_id="bastasie/LAMM",
+              filename="LAMM_Trained_Model_Weights.json",
+              repo_type="space",
+              revision="main",
+              local_dir="/tmp/lamm_model",
+          )
+          dst = Path("LAMM_Android/app/src/main/assets/model.json")
+          dst.parent.mkdir(parents=True, exist_ok=True)
+          shutil.copy2(src, dst)
+          print(f"LAMM asset copied: {dst}")
+          print(f"bytes: {dst.stat().st_size}")
+          PY
           test -s "$CM_BUILD_DIR/LAMM_Android/app/src/main/assets/model.json"
           ls -lh "$CM_BUILD_DIR/LAMM_Android/app/src/main/assets/model.json"
+
       - name: Verify LAMM model asset
         script: |
           set -e
           python3 - <<'PY'
-          import json
+          import json, hashlib
           path = "LAMM_Android/app/src/main/assets/model.json"
           with open(path, encoding="utf-8") as f:
               x = json.load(f)
@@ -30,11 +48,14 @@ workflows:
           assert "weights" in x
           assert "vocabulary" in x
           print("LAMM blob verification: PASS")
+          print("SHA256:", hashlib.sha256(open(path, "rb").read()).hexdigest())
           PY
+
       - name: Build debug APK
         script: |
           set -e
           cd "$CM_BUILD_DIR/LAMM_Android"
           gradle :app:assembleDebug --stacktrace
+
     artifacts:
       - LAMM_Android/app/build/outputs/apk/debug/app-debug.apk
