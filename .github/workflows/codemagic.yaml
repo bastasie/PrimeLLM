@@ -1,0 +1,102 @@
+workflows:
+  lamm-android-debug:
+    name: LAMM Android Debug
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+
+    scripts:
+      - name: Set Android SDK location
+        script: |
+          set -e
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/LAMM_Android/local.properties"
+
+      - name: Fetch LAMM app source and extract embedded blob
+        script: |
+          set -e
+          mkdir -p "$CM_BUILD_DIR/LAMM_Android/app/src/main/assets"
+
+          curl -L --fail --retry 5 --retry-delay 2 \
+            "https://huggingface.co/spaces/bastasie/LAMM/resolve/main/app.py?download=true" \
+            -o "$CM_BUILD_DIR/LAMM_Android/lamm_source_app.py"
+
+          test -s "$CM_BUILD_DIR/LAMM_Android/lamm_source_app.py"
+
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          source = Path(
+              "LAMM_Android/lamm_source_app.py"
+          ).read_text(encoding="utf-8")
+
+          # The parity-correct LAMM app embeds the exact model as:
+          # LAMM_BLOB = json.loads(r"""...""")
+          m = re.search(
+              r'LAMM_BLOB\s*=\s*json\.loads\(r"""(.*?)"""\)',
+              source,
+              flags=re.S
+          )
+
+          if not m:
+              raise RuntimeError(
+                  "LAMM_BLOB embedded JSON was not found in app.py"
+              )
+
+          blob = json.loads(m.group(1))
+
+          assert blob["metadata"]["vocab_size"] == 164
+          assert blob["metadata"]["d_model"] == 24
+          assert blob["metadata"]["n_heads"] == 8
+          assert "weights" in blob
+          assert "vocabulary" in blob
+
+          out = Path(
+              "LAMM_Android/app/src/main/assets/model.json"
+          )
+          out.write_text(
+              json.dumps(
+                  blob,
+                  ensure_ascii=False,
+                  separators=(",", ":")
+              ),
+              encoding="utf-8"
+          )
+
+          print("LAMM blob extraction: PASS")
+          print("model:", blob["metadata"]["model_name"])
+          print("vocab:", blob["metadata"]["vocab_size"])
+          print("d_model:", blob["metadata"]["d_model"])
+          print("heads:", blob["metadata"]["n_heads"])
+          print("asset:", out)
+          PY
+
+          test -s "$CM_BUILD_DIR/LAMM_Android/app/src/main/assets/model.json"
+          ls -lh "$CM_BUILD_DIR/LAMM_Android/app/src/main/assets/model.json"
+
+      - name: Verify LAMM model asset
+        script: |
+          set -e
+          python3 - <<'PY'
+          import json
+          p = "LAMM_Android/app/src/main/assets/model.json"
+          with open(p, encoding="utf-8") as f:
+              x = json.load(f)
+
+          assert x["metadata"]["vocab_size"] == 164
+          assert x["metadata"]["d_model"] == 24
+          assert x["metadata"]["n_heads"] == 8
+          assert "weights" in x
+          assert "vocabulary" in x
+
+          print("LAMM blob verification: PASS")
+          PY
+
+      - name: Build debug APK
+        script: |
+          set -e
+          cd "$CM_BUILD_DIR/LAMM_Android"
+          gradle :app:assembleDebug --stacktrace
+
+    artifacts:
+      - LAMM_Android/app/build/outputs/apk/debug/app-debug.apk
