@@ -7,8 +7,18 @@ workflows:
       - name: Set Android SDK location
         script: |
           echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/LAMM_Android/local.properties"
+      - name: Fetch exact LAMM model asset
+        script: |
+          set -e
+          mkdir -p "$CM_BUILD_DIR/LAMM_Android/app/src/main/assets"
+          curl -L --fail --retry 5 --retry-delay 2 \
+            "https://huggingface.co/spaces/bastasie/LAMM/resolve/main/LAMM_Trained_Model_Weights.json?download=true" \
+            -o "$CM_BUILD_DIR/LAMM_Android/app/src/main/assets/model.json"
+          test -s "$CM_BUILD_DIR/LAMM_Android/app/src/main/assets/model.json"
+          ls -lh "$CM_BUILD_DIR/LAMM_Android/app/src/main/assets/model.json"
       - name: Verify LAMM model asset
         script: |
+          set -e
           python3 - <<'PY'
           import json
           path = "LAMM_Android/app/src/main/assets/model.json"
@@ -23,6 +33,7 @@ workflows:
           PY
       - name: Build debug APK
         script: |
+          set -e
           cd "$CM_BUILD_DIR/LAMM_Android"
           gradle :app:assembleDebug --stacktrace
     artifacts:
