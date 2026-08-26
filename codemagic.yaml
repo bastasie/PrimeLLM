@@ -1,0 +1,29 @@
+workflows:
+  lamm-android-debug:
+    name: LAMM Android Debug
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    scripts:
+      - name: Set Android SDK location
+        script: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/LAMM_Android/local.properties"
+      - name: Verify LAMM model asset
+        script: |
+          python3 - <<'PY'
+          import json
+          path = "LAMM_Android/app/src/main/assets/model.json"
+          with open(path, encoding="utf-8") as f:
+              x = json.load(f)
+          assert x["metadata"]["vocab_size"] == 164
+          assert x["metadata"]["d_model"] == 24
+          assert x["metadata"]["n_heads"] == 8
+          assert "weights" in x
+          assert "vocabulary" in x
+          print("LAMM blob verification: PASS")
+          PY
+      - name: Build debug APK
+        script: |
+          cd "$CM_BUILD_DIR/LAMM_Android"
+          gradle :app:assembleDebug --stacktrace
+    artifacts:
+      - LAMM_Android/app/build/outputs/apk/debug/app-debug.apk
