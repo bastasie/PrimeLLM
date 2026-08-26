@@ -1,0 +1,60 @@
+name: Build LAMM Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'LAMM_Android/**'
+      - '.github/workflows/build-lamm-android.yml'
+      - 'README.md'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.0'
+
+      - name: Fetch exact LAMM blob weights
+        run: |
+          mkdir -p LAMM_Android/app/src/main/assets
+          curl -L --fail --retry 3 \
+            'https://huggingface.co/spaces/bastasie/LAMM/resolve/main/LAMM_Trained_Model_Weights.json?download=true' \
+            -o LAMM_Android/app/src/main/assets/model.json
+          test -s LAMM_Android/app/src/main/assets/model.json
+
+      - name: Verify model blob JSON
+        run: |
+          python - <<'PY'
+          import json
+          p='LAMM_Android/app/src/main/assets/model.json'
+          with open(p, encoding='utf-8') as f:
+              x=json.load(f)
+          assert x['metadata']['vocab_size']==164
+          assert x['metadata']['d_model']==24
+          assert x['metadata']['n_heads']==8
+          assert 'weights' in x and 'vocabulary' in x
+          print('LAMM blob verification: PASS')
+          PY
+
+      - name: Build debug APK
+        working-directory: LAMM_Android
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LAMM-debug-apk
+          path: LAMM_Android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
